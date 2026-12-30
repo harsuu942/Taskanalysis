@@ -88,9 +88,12 @@ export default function Home() {
     setSelectedTask(null);
   }, []);
 
+  const lastTasksFetchRef = useRef<number>(0);
+
   // Fetch Tasks
   const fetchTasks = useCallback(async () => {
     try {
+      lastTasksFetchRef.current = Date.now();
       const userTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
       const res = await fetch("/api/tasks", {
         headers: { "x-timezone": userTimezone },
@@ -109,13 +112,14 @@ export default function Home() {
     }
   }, []);
 
-  // Auto-refresh when tab gains focus, visibility changes, or day rolls over
+  // Auto-refresh when tab gains focus, visibility changes, or day rolls over (throttled to avoid redundant fetches after dialogs)
   useEffect(() => {
     let lastDateStr = new Date().toDateString();
 
     const checkAndRefresh = () => {
       const currentDateStr = new Date().toDateString();
-      if (document.visibilityState === "visible") {
+      const elapsed = Date.now() - lastTasksFetchRef.current;
+      if (document.visibilityState === "visible" && (currentDateStr !== lastDateStr || elapsed > 60000)) {
         lastDateStr = currentDateStr;
         fetchTasks();
       }
@@ -200,12 +204,45 @@ export default function Home() {
     loadAll();
   }, [fetchTasks, fetchClients, fetchProjects, fetchIdeas, fetchLearning]);
 
-  // Timer Action handler
+  // Timer Action handler (Optimistic UI update for instant Start/Pause/Complete)
   const handleTimerAction = async (
     taskId: string,
     action: "start" | "hold" | "resume" | "stop" | "complete"
   ) => {
     if (!currentUser) return;
+
+    const nextStatus =
+      action === "start" || action === "resume"
+        ? "IN_PROGRESS"
+        : action === "hold"
+        ? "ON_HOLD"
+        : "COMPLETED";
+    const nextRunning = action === "start" || action === "resume";
+
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.id === taskId
+          ? {
+              ...t,
+              employeeStatus: nextStatus as any,
+              isTimerRunning: nextRunning,
+              ...(action === "complete" ? { adminStatus: "PENDING_REVIEW" as any } : {}),
+            }
+          : t
+      )
+    );
+    if (selectedTaskIdRef.current === taskId) {
+      setSelectedTask((prev) =>
+        prev
+          ? {
+              ...prev,
+              employeeStatus: nextStatus as any,
+              isTimerRunning: nextRunning,
+            }
+          : null
+      );
+    }
+
     try {
       const res = await fetch(`/api/tasks/${taskId}/timer`, {
         method: "POST",
@@ -221,9 +258,9 @@ export default function Home() {
           if (selectedTaskIdRef.current === taskId) {
             setSelectedTask((prev) => (prev ? { ...prev, ...data.task } : null));
           }
-        } else {
-          await fetchTasks();
         }
+      } else {
+        await fetchTasks();
       }
     } catch (e) {
       console.error(e);
@@ -590,9 +627,22 @@ export default function Home() {
         initialLearningItemId={taskModalInitialLearningItemId}
         ideas={ideas}
         initialProductIdeaId={taskModalInitialProductIdeaId}
-        onTaskCreated={() => {
+        onTaskCreated={(savedTask?: Task, isEditing?: boolean) => {
           setTaskToEdit(null);
-          fetchTasks();
+          if (savedTask) {
+            if (isEditing) {
+              setTasks((prev) => prev.map((t) => (t.id === savedTask.id ? savedTask : t)));
+              if (selectedTaskIdRef.current === savedTask.id) {
+                setSelectedTask(savedTask);
+              }
+            } else if (!savedTask.isRecurringTemplate) {
+              setTasks((prev) => [savedTask, ...prev]);
+            } else {
+              fetchTasks();
+            }
+          } else {
+            fetchTasks();
+          }
         }}
         onRefreshClients={() => fetchClients()}
       />

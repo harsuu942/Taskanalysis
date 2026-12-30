@@ -100,11 +100,21 @@ export async function GET(request: Request) {
       where.AND = andConditions;
     }
 
+    const safeUserSelect = {
+      id: true,
+      userId: true,
+      name: true,
+      email: true,
+      role: true,
+      designation: true,
+      avatar: true,
+    };
+
     const tasks = await prisma.task.findMany({
       where,
       include: {
-        assignedTo: true,
-        createdBy: true,
+        assignedTo: { select: safeUserSelect },
+        createdBy: { select: safeUserSelect },
         client: true,
         learningItem: true,
         productIdea: true,
@@ -115,7 +125,7 @@ export async function GET(request: Request) {
         },
         assignees: {
           include: {
-            user: true,
+            user: { select: safeUserSelect },
           },
         },
         timeLogs: {

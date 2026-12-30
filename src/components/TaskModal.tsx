@@ -32,7 +32,7 @@ interface TaskModalProps {
   ideas?: ProductIdea[];
   initialProductIdeaId?: string;
   taskToEdit?: Task | null;
-  onTaskCreated: () => void;
+  onTaskCreated: (savedTask?: Task, isEditing?: boolean) => void;
   onRefreshClients?: () => void;
 }
 
@@ -261,7 +261,7 @@ export default function TaskModal({
         throw new Error(data.error || (isEditing ? "Failed to update task" : "Failed to create task"));
       }
 
-      onTaskCreated();
+      onTaskCreated(data.task, isEditing);
       onClose();
     } catch (err: any) {
       setError(err.message);

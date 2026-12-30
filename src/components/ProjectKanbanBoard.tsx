@@ -59,6 +59,7 @@ export default function ProjectKanbanBoard({
 }: ProjectKanbanBoardProps) {
   const [draggingProjectId, setDraggingProjectId] = useState<string | null>(null);
   const [dragOverColumn, setDragOverColumn] = useState<string | null>(null);
+  const draggingProjectIdRef = React.useRef<string | null>(null);
 
   // Six dedicated stages for the Inquire -> Estimation -> SOW -> Onboarding -> Delivery lifecycle
   const columns: {
@@ -166,9 +167,18 @@ export default function ProjectKanbanBoard({
 
   // Drag and Drop handlers
   const handleDragStart = (e: React.DragEvent, projId: string) => {
+    draggingProjectIdRef.current = projId;
     e.dataTransfer.setData("text/plain", projId);
     e.dataTransfer.effectAllowed = "move";
-    setDraggingProjectId(projId);
+    requestAnimationFrame(() => {
+      setDraggingProjectId(projId);
+    });
+  };
+
+  const handleDragEnd = () => {
+    draggingProjectIdRef.current = null;
+    setDraggingProjectId(null);
+    setDragOverColumn(null);
   };
 
   const handleDragOver = (e: React.DragEvent, colId: string) => {
@@ -179,17 +189,26 @@ export default function ProjectKanbanBoard({
     }
   };
 
-  const handleDragLeave = () => {
-    setDragOverColumn(null);
+  const handleDragLeave = (e: React.DragEvent, colId: string) => {
+    if (e.currentTarget.contains(e.relatedTarget as Node)) {
+      return;
+    }
+    if (dragOverColumn === colId) {
+      setDragOverColumn(null);
+    }
   };
 
   const handleDrop = async (e: React.DragEvent, targetColId: ProjectStatusType) => {
     e.preventDefault();
     setDragOverColumn(null);
-    const projId = e.dataTransfer.getData("text/plain");
+    const projId = draggingProjectIdRef.current || e.dataTransfer.getData("text/plain");
+    draggingProjectIdRef.current = null;
     setDraggingProjectId(null);
 
     if (!projId) return;
+    const draggedProj = projects.find((p) => p.id === projId);
+    if (draggedProj && draggedProj.status === targetColId) return;
+
     await onStatusChange(projId, targetColId);
   };
 
@@ -251,9 +270,9 @@ export default function ProjectKanbanBoard({
               <div
                 key={col.id}
                 onDragOver={(e) => handleDragOver(e, col.id)}
-                onDragLeave={handleDragLeave}
+                onDragLeave={(e) => handleDragLeave(e, col.id)}
                 onDrop={(e) => handleDrop(e, col.id)}
-                className={`w-72 flex-shrink-0 ${col.columnBg} rounded-2xl shadow-xs flex flex-col min-h-[500px] transition-all duration-150 ${
+                className={`w-72 flex-shrink-0 ${col.columnBg} rounded-2xl shadow-xs flex flex-col min-h-[500px] transition-colors duration-150 ${
                   isTargetOver
                     ? "ring-2 ring-indigo-500 border-indigo-400 bg-indigo-50/60"
                     : ""
@@ -342,9 +361,10 @@ export default function ProjectKanbanBoard({
                           key={project.id}
                           draggable={true}
                           onDragStart={(e) => handleDragStart(e, project.id)}
-                          className={`rounded-xl p-3 transition-all space-y-2.5 group relative cursor-grab active:cursor-grabbing ${col.cardStyle} ${
+                          onDragEnd={handleDragEnd}
+                          className={`rounded-xl p-3 transition-shadow space-y-2.5 group relative cursor-grab active:cursor-grabbing select-none ${col.cardStyle} ${
                             isDragging
-                              ? "opacity-40 scale-95 border-dashed border-2 border-indigo-500 shadow-xl"
+                              ? "opacity-40 border-dashed border-2 border-indigo-500 shadow-lg"
                               : ""
                           }`}
                         >

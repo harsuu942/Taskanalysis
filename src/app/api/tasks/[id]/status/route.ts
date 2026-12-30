@@ -30,93 +30,50 @@ export async function POST(
     const updateData: any = {};
     const now = new Date();
 
+    const closeRunningLogs = async () => {
+      if (!task.isTimerRunning || task.timeLogs.length === 0) {
+        if (task.isTimerRunning) {
+          updateData.isTimerRunning = false;
+          updateData.currentTimerStartedAt = null;
+        }
+        return;
+      }
+      updateData.isTimerRunning = false;
+      updateData.currentTimerStartedAt = null;
+      let addedSeconds = 0;
+      await Promise.all(
+        task.timeLogs.map((log) => {
+          const start = new Date(log.startTime);
+          const sessionSecs = Math.max(1, Math.floor((now.getTime() - start.getTime()) / 1000));
+          addedSeconds += sessionSecs;
+          return prisma.timeLog.update({
+            where: { id: log.id },
+            data: {
+              endTime: now,
+              isRunning: false,
+              durationSeconds: sessionSecs,
+            },
+          });
+        })
+      );
+      updateData.totalDurationSeconds = (task.totalDurationSeconds || 0) + addedSeconds;
+    };
+
     // 1. Updating Employee Status
     if (employeeStatus) {
       updateData.employeeStatus = employeeStatus;
 
-      // When employee/admin sets TODO -> Reset adminStatus and stop running timer
       if (employeeStatus === "TODO") {
         updateData.adminStatus = "NOT_SUBMITTED";
-        if (task.isTimerRunning) {
-          updateData.isTimerRunning = false;
-          updateData.currentTimerStartedAt = null;
-
-          let addedSeconds = 0;
-          for (const log of task.timeLogs) {
-            const start = new Date(log.startTime);
-            const sessionSecs = Math.max(1, Math.floor((now.getTime() - start.getTime()) / 1000));
-            await prisma.timeLog.update({
-              where: { id: log.id },
-              data: {
-                endTime: now,
-                isRunning: false,
-                durationSeconds: sessionSecs,
-              },
-            });
-            addedSeconds += sessionSecs;
-          }
-          updateData.totalDurationSeconds = (task.totalDurationSeconds || 0) + addedSeconds;
-        }
-      }
-
-      if (employeeStatus === "COMPLETED") {
-        // If Admin sets it to completed, finalize it; if Employee, submit for review
-        if (role === "ADMIN" && adminStatus === "FINAL_COMPLETED") {
-          updateData.adminStatus = "FINAL_COMPLETED";
-        } else {
-          updateData.adminStatus = role === "ADMIN" ? "FINAL_COMPLETED" : "PENDING_REVIEW";
-        }
-
-        // Stop any running timer for this task
-        if (task.isTimerRunning) {
-          updateData.isTimerRunning = false;
-          updateData.currentTimerStartedAt = null;
-
-          let addedSeconds = 0;
-          for (const log of task.timeLogs) {
-            const start = new Date(log.startTime);
-            const sessionSecs = Math.max(1, Math.floor((now.getTime() - start.getTime()) / 1000));
-            await prisma.timeLog.update({
-              where: { id: log.id },
-              data: {
-                endTime: now,
-                isRunning: false,
-                durationSeconds: sessionSecs,
-              },
-            });
-            addedSeconds += sessionSecs;
-          }
-          updateData.totalDurationSeconds = (task.totalDurationSeconds || 0) + addedSeconds;
-        }
-      }
-
-      // If marked ON_HOLD -> Pause running timer
-      if (employeeStatus === "ON_HOLD") {
+        await closeRunningLogs();
+      } else if (employeeStatus === "COMPLETED") {
+        updateData.adminStatus =
+          role === "ADMIN" ? "FINAL_COMPLETED" : "PENDING_REVIEW";
+        await closeRunningLogs();
+      } else if (employeeStatus === "ON_HOLD") {
         updateData.adminStatus = "NOT_SUBMITTED";
-        if (task.isTimerRunning) {
-          updateData.isTimerRunning = false;
-          updateData.currentTimerStartedAt = null;
-
-          let addedSeconds = 0;
-          for (const log of task.timeLogs) {
-            const start = new Date(log.startTime);
-            const sessionSecs = Math.max(1, Math.floor((now.getTime() - start.getTime()) / 1000));
-            await prisma.timeLog.update({
-              where: { id: log.id },
-              data: {
-                endTime: now,
-                isRunning: false,
-                durationSeconds: sessionSecs,
-              },
-            });
-            addedSeconds += sessionSecs;
-          }
-          updateData.totalDurationSeconds = (task.totalDurationSeconds || 0) + addedSeconds;
-        }
-      }
-
-      // If marked IN_PROGRESS and timer was not running -> can start timer
-      if (employeeStatus === "IN_PROGRESS") {
+        await closeRunningLogs();
+      } else if (employeeStatus === "IN_PROGRESS") {
         updateData.adminStatus = "NOT_SUBMITTED";
         if (!task.isTimerRunning) {
           const targetUserId = userId || task.assignedToId || task.createdById;
@@ -153,31 +110,9 @@ export async function POST(
 
       updateData.adminStatus = adminStatus;
 
-      // When Admin gives Final Approval
       if (adminStatus === "FINAL_COMPLETED") {
         updateData.employeeStatus = "COMPLETED";
-
-        // Stop running timer if any
-        if (task.isTimerRunning) {
-          updateData.isTimerRunning = false;
-          updateData.currentTimerStartedAt = null;
-
-          let addedSeconds = 0;
-          for (const log of task.timeLogs) {
-            const start = new Date(log.startTime);
-            const sessionSecs = Math.max(1, Math.floor((now.getTime() - start.getTime()) / 1000));
-            await prisma.timeLog.update({
-              where: { id: log.id },
-              data: {
-                endTime: now,
-                isRunning: false,
-                durationSeconds: sessionSecs,
-              },
-            });
-            addedSeconds += sessionSecs;
-          }
-          updateData.totalDurationSeconds = (task.totalDurationSeconds || 0) + addedSeconds;
-        }
+        await closeRunningLogs();
       } else if (adminStatus === "REVISION_REQUESTED") {
         updateData.employeeStatus = "IN_PROGRESS";
       }

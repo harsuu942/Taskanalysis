@@ -46,20 +46,34 @@ export default function KanbanBoard({
 }: KanbanBoardProps) {
   const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
   const [dragOverColumn, setDragOverColumn] = useState<string | null>(null);
+  const draggingTaskIdRef = React.useRef<string | null>(null);
 
-  // Filter tasks into 4 software engineering columns
-  const todoTasks = tasks.filter(
-    (t) => t.employeeStatus === "TODO" && t.adminStatus !== "FINAL_COMPLETED"
-  );
-  const inProgressTasks = tasks.filter(
-    (t) => t.employeeStatus === "IN_PROGRESS" && t.adminStatus !== "FINAL_COMPLETED"
-  );
-  const onHoldTasks = tasks.filter(
-    (t) => t.employeeStatus === "ON_HOLD" && t.adminStatus !== "FINAL_COMPLETED"
-  );
-  const completedTasks = tasks.filter(
-    (t) => t.employeeStatus === "COMPLETED" || t.adminStatus === "FINAL_COMPLETED"
-  );
+  // Filter tasks into 4 software engineering columns (memoized for smooth drag/render)
+  const { todoTasks, inProgressTasks, onHoldTasks, completedTasks } = React.useMemo(() => {
+    const todo: Task[] = [];
+    const inProgress: Task[] = [];
+    const onHold: Task[] = [];
+    const completed: Task[] = [];
+
+    for (const t of tasks) {
+      if (t.employeeStatus === "COMPLETED" || t.adminStatus === "FINAL_COMPLETED") {
+        completed.push(t);
+      } else if (t.employeeStatus === "IN_PROGRESS") {
+        inProgress.push(t);
+      } else if (t.employeeStatus === "ON_HOLD") {
+        onHold.push(t);
+      } else {
+        todo.push(t);
+      }
+    }
+
+    return {
+      todoTasks: todo,
+      inProgressTasks: inProgress,
+      onHoldTasks: onHold,
+      completedTasks: completed,
+    };
+  }, [tasks]);
 
   const columns = [
     {
@@ -114,9 +128,19 @@ export default function KanbanBoard({
 
   // Drag Handlers
   const handleDragStart = (e: React.DragEvent, taskId: string) => {
+    draggingTaskIdRef.current = taskId;
     e.dataTransfer.setData("text/plain", taskId);
     e.dataTransfer.effectAllowed = "move";
-    setDraggingTaskId(taskId);
+    // Defer state update so browser captures clean unscaled drag ghost first
+    requestAnimationFrame(() => {
+      setDraggingTaskId(taskId);
+    });
+  };
+
+  const handleDragEnd = () => {
+    draggingTaskIdRef.current = null;
+    setDraggingTaskId(null);
+    setDragOverColumn(null);
   };
 
   const handleDragOver = (e: React.DragEvent, columnId: string) => {
@@ -127,17 +151,34 @@ export default function KanbanBoard({
     }
   };
 
-  const handleDragLeave = () => {
-    setDragOverColumn(null);
+  const handleDragLeave = (e: React.DragEvent, columnId: string) => {
+    // Ignore dragleave events bubbling from child elements inside the same column
+    if (e.currentTarget.contains(e.relatedTarget as Node)) {
+      return;
+    }
+    if (dragOverColumn === columnId) {
+      setDragOverColumn(null);
+    }
   };
 
   const handleDrop = async (e: React.DragEvent, targetColumnId: string) => {
     e.preventDefault();
     setDragOverColumn(null);
-    const taskId = e.dataTransfer.getData("text/plain");
+    const taskId = draggingTaskIdRef.current || e.dataTransfer.getData("text/plain");
+    draggingTaskIdRef.current = null;
     setDraggingTaskId(null);
 
     if (!taskId) return;
+
+    // Skip if dropped into the same column it is already in
+    const draggedTask = tasks.find((t) => t.id === taskId);
+    if (draggedTask) {
+      const currentCol =
+        draggedTask.employeeStatus === "COMPLETED" || draggedTask.adminStatus === "FINAL_COMPLETED"
+          ? "COMPLETED"
+          : draggedTask.employeeStatus;
+      if (currentCol === targetColumnId) return;
+    }
 
     if (onTaskStatusChange) {
       const adminStatus = targetColumnId === "COMPLETED" ? "FINAL_COMPLETED" : "NOT_SUBMITTED";
@@ -177,9 +218,9 @@ export default function KanbanBoard({
               <div
                 key={col.id}
                 onDragOver={(e) => handleDragOver(e, col.id)}
-                onDragLeave={handleDragLeave}
+                onDragLeave={(e) => handleDragLeave(e, col.id)}
                 onDrop={(e) => handleDrop(e, col.id)}
-                className={`w-80 flex-shrink-0 ${col.columnBg} rounded-2xl shadow-xs flex flex-col min-h-[550px] transition-all duration-150 ${
+                className={`w-80 flex-shrink-0 ${col.columnBg} rounded-2xl shadow-xs flex flex-col min-h-[550px] transition-colors duration-150 ${
                   isTargetOver
                     ? "ring-2 ring-blue-500 border-blue-400 bg-blue-100/40"
                     : ""
@@ -228,10 +269,11 @@ export default function KanbanBoard({
                           key={task.id}
                           draggable={true}
                           onDragStart={(e) => handleDragStart(e, task.id)}
+                          onDragEnd={handleDragEnd}
                           onClick={() => onSelectTask(task)}
-                          className={`rounded-xl p-3.5 transition-all cursor-grab active:cursor-grabbing space-y-2.5 group relative ${col.cardStyle} ${
+                          className={`rounded-xl p-3.5 transition-shadow cursor-grab active:cursor-grabbing select-none space-y-2.5 group relative ${col.cardStyle} ${
                             isDragging
-                              ? "opacity-40 scale-95 border-dashed border-2 border-blue-500 shadow-xl"
+                              ? "opacity-40 border-dashed border-2 border-blue-500 shadow-lg"
                               : isTimerRunning
                               ? "ring-2 ring-blue-500 border-blue-500 bg-blue-100/90 shadow-md"
                               : ""

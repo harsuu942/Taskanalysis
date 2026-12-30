@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { Project, Client, ProjectStatusType, ProjectDiscussion, ProjectAttachment } from "@/types";
 import ProjectKanbanBoard from "./ProjectKanbanBoard";
 import {
@@ -46,6 +46,12 @@ export default function ProjectsView({
   clients,
   onRefresh,
 }: ProjectsViewProps) {
+  const [localProjects, setLocalProjects] = useState<Project[]>(projects);
+
+  useEffect(() => {
+    setLocalProjects(projects);
+  }, [projects]);
+
   const [viewMode, setViewMode] = useState<"kanban" | "grid">("kanban");
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
@@ -231,8 +237,12 @@ export default function ProjectsView({
     }
   };
 
-  // Status Change directly from card or drag-drop
+  // Status Change directly from card or drag-drop (Instant Optimistic Update)
   const handleStatusChange = async (projectId: string, newStatus: ProjectStatusType) => {
+    const previous = localProjects;
+    setLocalProjects((prev) =>
+      prev.map((p) => (p.id === projectId ? { ...p, status: newStatus } : p))
+    );
     try {
       const res = await fetch("/api/projects", {
         method: "PUT",
@@ -241,18 +251,33 @@ export default function ProjectsView({
       });
       if (res.ok) {
         onRefresh();
+      } else {
+        setLocalProjects(previous);
       }
     } catch (e) {
       console.error(e);
+      setLocalProjects(previous);
     }
   };
 
-  // Quick Reschedule or Clear Follow-up directly from Kanban Card
+  // Quick Reschedule or Clear Follow-up directly from Kanban Card (Instant Optimistic Update)
   const handleQuickFollowUp = async (
     projectId: string,
     newDate: string | null,
     note?: string | null
   ) => {
+    const previous = localProjects;
+    setLocalProjects((prev) =>
+      prev.map((p) =>
+        p.id === projectId
+          ? {
+              ...p,
+              followUpDate: newDate,
+              ...(note !== undefined ? { followUpNote: note } : {}),
+            }
+          : p
+      )
+    );
     try {
       const res = await fetch("/api/projects", {
         method: "PUT",
@@ -265,9 +290,12 @@ export default function ProjectsView({
       });
       if (res.ok) {
         onRefresh();
+      } else {
+        setLocalProjects(previous);
       }
     } catch (e) {
       console.error(e);
+      setLocalProjects(previous);
     }
   };
 
@@ -276,11 +304,14 @@ export default function ProjectsView({
     setFormStatus(status);
   };
 
-  // Delete Project Handler
+  // Delete Project Handler (Instant Optimistic Deletion)
   const handleDeleteProject = async (projectId: string) => {
     if (!confirm("Are you sure you want to delete this project? All associated discussion logs and attachments will also be removed.")) {
       return;
     }
+
+    const previous = localProjects;
+    setLocalProjects((prev) => prev.filter((p) => p.id !== projectId));
 
     try {
       const res = await fetch(`/api/projects/${projectId}`, {
@@ -288,9 +319,12 @@ export default function ProjectsView({
       });
       if (res.ok) {
         onRefresh();
+      } else {
+        setLocalProjects(previous);
       }
     } catch (e) {
       console.error(e);
+      setLocalProjects(previous);
     }
   };
 
@@ -521,7 +555,7 @@ export default function ProjectsView({
   };
 
   // Filter Logic
-  const filteredProjects = projects.filter((p) => {
+  const filteredProjects = localProjects.filter((p) => {
     if (statusFilter !== "ALL" && p.status !== statusFilter) return false;
     if (clientFilter !== "ALL" && p.clientId !== clientFilter) return false;
     if (searchTerm) {
@@ -536,19 +570,19 @@ export default function ProjectsView({
     return true;
   });
 
-  const totalApprovedRevenue = projects
+  const totalApprovedRevenue = localProjects
     .filter((p) => p.isApproved && p.approvedAmount)
     .reduce((acc, p) => acc + (p.approvedAmount || 0), 0);
 
-  const inquiryCount = projects.filter((p) => p.status === "INQUIRY").length;
-  const estimationSentCount = projects.filter((p) => p.status === "ESTIMATION_SENT").length;
-  const followUpCount = projects.filter((p) => p.status === "FOLLOW_UP").length;
-  const onboardCount = projects.filter((p) => p.status === "ONBOARD").length;
-  const ongoingCount = projects.filter((p) => p.status === "ONGOING").length;
-  const holdCount = projects.filter((p) => p.status === "HOLD").length;
-  const completedCount = projects.filter((p) => p.status === "COMPLETED").length;
+  const inquiryCount = localProjects.filter((p) => p.status === "INQUIRY").length;
+  const estimationSentCount = localProjects.filter((p) => p.status === "ESTIMATION_SENT").length;
+  const followUpCount = localProjects.filter((p) => p.status === "FOLLOW_UP").length;
+  const onboardCount = localProjects.filter((p) => p.status === "ONBOARD").length;
+  const ongoingCount = localProjects.filter((p) => p.status === "ONGOING").length;
+  const holdCount = localProjects.filter((p) => p.status === "HOLD").length;
+  const completedCount = localProjects.filter((p) => p.status === "COMPLETED").length;
 
-  const followUpsDueCount = projects.filter((p) => {
+  const followUpsDueCount = localProjects.filter((p) => {
     if (!p.followUpDate) return false;
     const fDate = new Date(p.followUpDate).toISOString().split("T")[0];
     const tDate = new Date().toISOString().split("T")[0];
@@ -643,7 +677,7 @@ export default function ProjectsView({
           onChange={(e) => setStatusFilter(e.target.value)}
           className="text-xs bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-700 font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
         >
-          <option value="ALL">All Stages ({projects.length})</option>
+          <option value="ALL">All Stages ({localProjects.length})</option>
           <option value="INQUIRY">📥 New Inquiries ({inquiryCount})</option>
           <option value="ESTIMATION_SENT">📝 Estimation Sent ({estimationSentCount})</option>
           <option value="FOLLOW_UP">🔔 Follow-Ups ({followUpCount})</option>

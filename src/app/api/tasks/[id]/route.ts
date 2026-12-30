@@ -63,25 +63,23 @@ export async function PUT(
       billableHours,
     } = body;
 
-    const existingTask = await prisma.task.findUnique({
-      where: { id: params.id },
-      include: {
-        createdBy: true,
-        assignees: true,
-        taskClients: true,
-      },
-    });
+    const [existingTask, user] = await Promise.all([
+      prisma.task.findUnique({
+        where: { id: params.id },
+        include: {
+          assignees: { select: { userId: true } },
+        },
+      }),
+      userId && !role
+        ? prisma.user.findUnique({ where: { id: userId }, select: { role: true } })
+        : Promise.resolve(null),
+    ]);
 
     if (!existingTask) {
       return NextResponse.json({ error: "Task not found" }, { status: 404 });
     }
 
-    // Determine user role
-    let userRole = role;
-    if (userId && !userRole) {
-      const user = await prisma.user.findUnique({ where: { id: userId } });
-      if (user) userRole = user.role;
-    }
+    const userRole = role || user?.role;
 
     const isAdmin = userRole === "ADMIN";
 
@@ -114,24 +112,32 @@ export async function PUT(
       effectiveClientId = clientIds.length > 0 ? clientIds[0] : null;
     }
 
-    // Handle updating multi-client relations if passed
+    // Update multi-client & multi-assignee relations in parallel
+    const relationOps: Promise<any>[] = [];
     if (clientIds !== undefined && Array.isArray(clientIds)) {
-      await prisma.taskClient.deleteMany({ where: { taskId: params.id } });
-      if (clientIds.length > 0) {
-        await prisma.taskClient.createMany({
-          data: clientIds.map((cid: string) => ({ taskId: params.id, clientId: cid })),
-        });
-      }
+      relationOps.push(
+        prisma.taskClient.deleteMany({ where: { taskId: params.id } }).then(() =>
+          clientIds.length > 0
+            ? prisma.taskClient.createMany({
+                data: clientIds.map((cid: string) => ({ taskId: params.id, clientId: cid })),
+              })
+            : null
+        )
+      );
     }
-
-    // Handle updating multi-assignee relations if passed and admin
     if (isAdmin && assigneeIds !== undefined && Array.isArray(assigneeIds)) {
-      await prisma.taskAssignee.deleteMany({ where: { taskId: params.id } });
-      if (assigneeIds.length > 0) {
-        await prisma.taskAssignee.createMany({
-          data: assigneeIds.map((uid: string) => ({ taskId: params.id, userId: uid })),
-        });
-      }
+      relationOps.push(
+        prisma.taskAssignee.deleteMany({ where: { taskId: params.id } }).then(() =>
+          assigneeIds.length > 0
+            ? prisma.taskAssignee.createMany({
+                data: assigneeIds.map((uid: string) => ({ taskId: params.id, userId: uid })),
+              })
+            : null
+        )
+      );
+    }
+    if (relationOps.length > 0) {
+      await Promise.all(relationOps);
     }
 
     let newParentRecurringId = existingTask.parentRecurringId;
@@ -267,19 +273,21 @@ export async function DELETE(
     const role = searchParams.get("role");
     const userId = searchParams.get("userId");
 
-    const existingTask = await prisma.task.findUnique({
-      where: { id: params.id },
-    });
+    const [existingTask, user] = await Promise.all([
+      prisma.task.findUnique({
+        where: { id: params.id },
+        select: { id: true, createdById: true, isRecurringTemplate: true },
+      }),
+      userId
+        ? prisma.user.findUnique({ where: { id: userId }, select: { role: true } })
+        : Promise.resolve(null),
+    ]);
 
     if (!existingTask) {
       return NextResponse.json({ error: "Task not found" }, { status: 404 });
     }
 
-    let userRole = role;
-    if (userId) {
-      const user = await prisma.user.findUnique({ where: { id: userId } });
-      if (user) userRole = user.role;
-    }
+    const userRole = user?.role || role;
 
     const isAdmin = userRole === "ADMIN";
     const isCreator = !!userId && existingTask.createdById === userId;
